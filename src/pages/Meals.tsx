@@ -305,6 +305,7 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'main', label: 'Lunch & dinner' },
   { id: 'snack', label: 'Snacks' },
   { id: 'veggie', label: 'Vegetarian' },
+  { id: 'treat', label: '🍕 Treats' },
   { id: 'protein', label: '35 g+ protein' },
 ];
 

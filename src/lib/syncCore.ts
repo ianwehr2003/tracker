@@ -23,6 +23,7 @@ const CORE_KEYS = [
   'staples',
   'restSeconds',
   'activeSession',
+  'trainAdvanced',
 ] as const satisfies readonly (keyof AppState)[];
 
 const year = (date: string) => date.slice(0, 4);
@@ -52,7 +53,7 @@ export function joinState(slices: Slices): AppState {
   for (const k of CORE_KEYS) {
     const v = core[k];
     if (v !== undefined && v !== null) (s as unknown as Record<string, unknown>)[k] = v;
-    else if (k === 'profile' || k === 'activeSession') (s as unknown as Record<string, unknown>)[k] = k === 'profile' ? null : undefined;
+    else if (k === 'profile' || k === 'activeSession' || k === 'trainAdvanced') (s as unknown as Record<string, unknown>)[k] = k === 'profile' ? null : undefined;
   }
   if (Array.isArray(slices.weights)) s.weights = slices.weights as AppState['weights'];
   for (const [key, value] of Object.entries(slices).sort(([a], [b]) => a.localeCompare(b))) {

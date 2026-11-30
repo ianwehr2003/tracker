@@ -104,7 +104,7 @@ function Streaks() {
 }
 
 function WeeklySummary() {
-  const { state, foods, targets, date, program } = useStore();
+  const { state, foods, targets, date } = useStore();
   const [from, setFrom] = useState(startOfWeek(date));
   const s = weekSummary({ from, entries: state.entries, foods, workouts: state.workouts, weights: state.weights, habits: state.habits, targets });
   const isCurrent = from === startOfWeek(date);
@@ -129,7 +129,14 @@ function WeeklySummary() {
       <div className="stats">
         <Stat label="avg kcal / day" value={s.daysLogged ? fmt(s.avg.kcal) : '—'} sub={targets && `target ${targets.kcal}`} />
         <Stat label="avg protein / day" value={s.daysLogged ? `${fmt(s.avg.protein)} g` : '—'} sub={targets && `target ${targets.protein} g`} />
-        <Stat label="workouts" value={s.workouts} sub={`plan ${program.daysPerWeek} · ${s.totalSets} sets`} />
+        <Stat
+          label="workouts"
+          value={s.workouts}
+          sub={`${s.totalSets} sets${(() => {
+            const runs = state.workouts.filter((w) => w.run && w.date >= s.from && w.date <= s.to);
+            return runs.length ? ` · ${runs.length} run${runs.length > 1 ? 's' : ''}` : '';
+          })()}`}
+        />
         <Stat
           label="weight vs last week"
           value={s.weightChange !== undefined ? `${s.weightChange >= 0 ? '+' : ''}${s.weightChange.toFixed(2)} kg` : '—'}

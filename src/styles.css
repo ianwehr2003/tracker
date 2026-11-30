@@ -992,3 +992,77 @@ details summary {
   color: var(--accent);
   align-self: center;
 }
+
+/* Train: "What are we doing today?" */
+.suggest {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 14px;
+  border-radius: var(--radius);
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
+  cursor: pointer;
+}
+.suggest small {
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  font-weight: 700;
+}
+.suggest b {
+  display: block;
+  font-size: 1.15rem;
+}
+.suggest-why {
+  display: block;
+  font-size: 0.83rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.suggest-emoji {
+  font-size: 2rem;
+  flex: none;
+}
+.suggest-go {
+  font-size: 1.6rem;
+  color: var(--accent);
+  flex: none;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  min-height: 104px;
+}
+.tile small {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.tile small.warn {
+  color: var(--warn);
+}
+.tile.suggested {
+  border: 2px solid var(--accent);
+}
+.tile-emoji {
+  font-size: 1.6rem;
+  line-height: 1.2;
+}

@@ -72,6 +72,9 @@ const table: Record<FoodCategory, Row[]> = {
     ['gouda', 'Gouda cheese', 356, 25, 2.2, 27.4, ['slice', 20]],
     ['quark-low-fat', 'Quark, low fat', 67, 12, 4, 0.2, null, 'magerquark topfen'],
     ['skyr', 'Skyr', 63, 11, 4, 0.2],
+    ['philadelphia', 'Philadelphia cream cheese', 225, 5.4, 4.3, 21, ['tbsp', 30], 'cream cheese frischkäse'],
+    ['philadelphia-light', 'Philadelphia light', 145, 7.4, 5, 10.5, ['tbsp', 30], 'cream cheese frischkäse'],
+    ['cream', 'Cream (cooking, 20%)', 195, 2.7, 3.5, 19, null, 'rahm sahne'],
     ['chocolate-milk', 'Chocolate milk', 80, 3.5, 11, 2.5, ['glass', 250], 'kakao schoggi drink'],
     ['parmesan', 'Parmesan', 431, 38, 4, 29, ['tbsp', 5]],
     ['butter', 'Butter', 717, 0.9, 0.1, 81, ['tbsp', 14]],
@@ -104,6 +107,9 @@ const table: Record<FoodCategory, Row[]> = {
     ['onion', 'Onion', 40, 1.1, 9.3, 0.1],
     ['mixed-veg-frozen', 'Mixed vegetables (frozen)', 65, 2.9, 13, 0.2],
     ['passata', 'Tomato passata / pasta sauce', 32, 1.4, 5.5, 0.2],
+    ['zucchini', 'Zucchini / courgette', 17, 1.2, 3.1, 0.3, ['zucchini', 200], 'courgette'],
+    ['mushrooms', 'Mushrooms', 22, 3.1, 3.3, 0.3, null, 'champignons'],
+    ['salad-mixed', 'Mixed salad leaves', 17, 1.3, 2.9, 0.2, ['bowl', 80], 'lettuce'],
   ],
   'Nuts, Seeds & Oils': [
     ['peanut-butter', 'Peanut butter', 588, 25, 20, 50, ['tbsp', 15]],
@@ -135,6 +141,11 @@ const table: Record<FoodCategory, Row[]> = {
   ],
   'Snacks & Other': [
     ['nutella', 'Nutella', 539, 6.3, 57.5, 30.9, ['tbsp', 15], 'hazelnut spread'],
+    // Drinks: alcohol has 7 kcal/g on top of carbs. Values per 100 ml (≈ 100 g).
+    ['beer', 'Beer (lager)', 43, 0.5, 3.6, 0, ['bottle 0.33 l', 330], 'bier lager pint'],
+    ['beer-large', 'Beer, large (0.5 l)', 43, 0.5, 3.6, 0, ['can/glass 0.5 l', 500], 'bier stange'],
+    ['wine-red', 'Wine (red/white)', 83, 0.1, 2.6, 0, ['glass', 150], 'wein'],
+    ['cola', 'Cola (regular)', 42, 0, 10.6, 0, ['can', 330], 'coke soda'],
     ['milk-chocolate', 'Milk chocolate', 535, 7.7, 59, 30, ['bar', 100], 'schokolade'],
     ['crisps', 'Potato crisps', 536, 7, 53, 34, ['bag', 40], 'chips'],
     ['gummy-bears', 'Gummy bears', 343, 6.9, 77, 0.5, null, 'haribo'],

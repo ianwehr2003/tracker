@@ -1,13 +1,28 @@
 import { useMemo, useState } from 'react';
 import { RestTimer } from '../components/RestTimer';
-import { Card, Empty } from '../components/ui';
+import { Card, Empty, NumberField } from '../components/ui';
 import { PROGRAMS } from '../data/programs';
-import { relativeDay } from '../lib/dates';
+import { daysBetween, relativeDay } from '../lib/dates';
 import { uid } from '../lib/id';
 import { parseQuickLog, type ParseResult } from '../lib/parse';
 import { useStore } from '../lib/store';
-import { MUSCLE_GROUPS, type ActiveSession, type Exercise, type MuscleGroup, type Workout } from '../lib/types';
-import { generateSession, newRecords, recommendDay, recovery, sortWorkouts, stepFor, unitFor, type Recommendation } from '../lib/workouts';
+import {
+  CHOICES,
+  choiceInfo,
+  habitsSummary,
+  paceText,
+  planFor,
+  runKcal,
+  runPlan,
+  suggestToday,
+  trainingHabits,
+  usualPlan,
+  workoutType,
+  type Choice,
+  type SessionPlan,
+} from '../lib/suggest';
+import { MUSCLE_GROUPS, type ActiveSession, type Exercise, type MuscleGroup, type RunLog, type Workout } from '../lib/types';
+import { newRecords, recovery, sortWorkouts, stepFor, unitFor, type Recommendation } from '../lib/workouts';
 
 export function TrainPage() {
   const { state } = useStore();
@@ -16,16 +31,17 @@ export function TrainPage() {
 
 function useStartSession() {
   const { update, date } = useStore();
-  return (title: string, items: Recommendation[], programId?: string, dayId?: string) =>
+  return (plan: SessionPlan) =>
     update((s) => ({
       ...s,
       activeSession: {
-        title,
+        title: plan.title,
+        type: plan.type,
         date,
-        programId,
-        dayId,
+        programId: plan.programId,
+        dayId: plan.dayId,
         startedAt: Date.now(),
-        items: items.map((r) => ({
+        items: plan.items.map((r) => ({
           exerciseId: r.exerciseId,
           target: r.target,
           note: r.note,
@@ -36,55 +52,24 @@ function useStartSession() {
 }
 
 function TrainHome() {
-  const { state, update, exercises, program, date } = useStore();
-  const start = useStartSession();
-  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e9));
-  const [showNew, setShowNew] = useState(false);
-  const plan = useMemo(() => recommendDay(program, state.workouts, exercises, date), [program, state.workouts, exercises, date]);
-  const fresh = useMemo(() => (showNew ? generateSession(state.workouts, exercises, date, seed) : []), [showNew, state.workouts, exercises, date, seed]);
+  const { state, update, exercises, date } = useStore();
+  const [choice, setChoice] = useState<Choice | null>(null);
   const rec = useMemo(() => recovery(state.workouts, exercises, date), [state.workouts, exercises, date]);
   const history = useMemo(() => sortWorkouts(state.workouts).slice(0, 15), [state.workouts]);
 
+  const back = () => {
+    setChoice(null);
+    window.scrollTo(0, 0);
+  };
+
   return (
     <div className="stack">
-      <Card title={`Up next · ${plan.day.name}`} action={<span className="muted small">{program.name}</span>}>
-        {plan.advice && <p className={`callout ${plan.doneToday ? 'ok' : ''}`}>{plan.advice}</p>}
-        <RecList items={plan.items} exercises={exercises} />
-        <button className="btn primary" onClick={() => start(plan.day.name, plan.items, program.id, plan.day.id)}>
-          Start workout
-        </button>
-      </Card>
+      {choice === null && <TodayQuestion onPick={setChoice} />}
+      {choice === 'run' && <RunCard onBack={back} />}
+      {choice === 'rest' && <RestCard onBack={back} />}
+      {choice !== null && choice !== 'run' && choice !== 'rest' && <PlanCard choice={choice} onBack={back} />}
 
       <QuickLog />
-
-      <Card
-        title="Try something new"
-        action={
-          showNew && (
-            <button className="btn small" onClick={() => setSeed((s) => s + 1)}>
-              ↻ Shuffle
-            </button>
-          )
-        }
-      >
-        {!showNew ? (
-          <>
-            <p className="hint">A fresh session from the exercise library, picking muscles that have recovered and moves you haven’t done lately.</p>
-            <button className="btn" onClick={() => setShowNew(true)}>
-              Suggest a workout
-            </button>
-          </>
-        ) : fresh.length ? (
-          <>
-            <RecList items={fresh} exercises={exercises} />
-            <button className="btn primary" onClick={() => start('Fresh session', fresh)}>
-              Start this workout
-            </button>
-          </>
-        ) : (
-          <Empty>Everything is still recovering — take a rest day!</Empty>
-        )}
-      </Card>
 
       <Card title="Muscle recovery">
         <div className="muscles">
@@ -98,22 +83,8 @@ function TrainHome() {
         <p className="hint">Green = ready (48 h+). Amber = trained in the last 2 days.</p>
       </Card>
 
-      <Card title="Program">
-        <select value={state.activeProgramId} onChange={(e) => update((s) => ({ ...s, activeProgramId: e.target.value }))}>
-          {PROGRAMS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <p className="hint">{program.description}</p>
-        <p className="hint">
-          How progression works: when you hit the target on every set, the next target goes up by 1 rep (or 5 s). At the top of the range you move to a harder variation.
-        </p>
-      </Card>
-
       <Card title="History">
-        {!history.length && <Empty>No workouts yet. Start one above or quick-log what you did.</Empty>}
+        {!history.length && <Empty>No workouts yet. Pick one above or quick-log what you did.</Empty>}
         <ul className="list">
           {history.map((w) => (
             <HistoryItem key={w.id} w={w} exercises={exercises} onDelete={() => update((s) => ({ ...s, workouts: s.workouts.filter((x) => x.id !== w.id) }))} />
@@ -121,6 +92,201 @@ function TrainHome() {
         </ul>
       </Card>
     </div>
+  );
+}
+
+/** "What are we doing today?" — choice tiles with a suggestion based on your last sessions and habits. */
+function TodayQuestion({ onPick }: { onPick: (c: Choice) => void }) {
+  const { state, update, exercises, date } = useStore();
+  const habits = useMemo(() => trainingHabits(state.workouts, exercises, date), [state.workouts, exercises, date]);
+  const advanced = !!state.trainAdvanced || habits.usesSplit;
+  const suggestion = useMemo(() => suggestToday(state.workouts, exercises, date, advanced), [state.workouts, exercises, date, advanced]);
+  const [showMore, setShowMore] = useState(advanced);
+  const rec = useMemo(() => new Map(recovery(state.workouts, exercises, date).map((r) => [r.muscle, r])), [state.workouts, exercises, date]);
+  const summary = habitsSummary(habits);
+
+  const lastOf = (c: Choice) => {
+    const w = sortWorkouts(state.workouts).find((x) => workoutType(x, exercises) === c);
+    return w ? daysBetween(w.date, date) : undefined;
+  };
+  const sug = choiceInfo(suggestion.choice)!;
+  const tiles = CHOICES.filter((c) => showMore || !c.advanced);
+
+  return (
+    <>
+      <h1>What are we doing today?</h1>
+      <button className="suggest" onClick={() => onPick(suggestion.choice)}>
+        <span className="suggest-emoji" aria-hidden>
+          {sug.emoji}
+        </span>
+        <span className="grow">
+          <small>Suggested for you</small>
+          <b>{sug.label}</b>
+          <span className="suggest-why">{suggestion.reason}</span>
+        </span>
+        <span className="suggest-go" aria-hidden>
+          ›
+        </span>
+      </button>
+      {summary && <p className="hint">📊 Your routine: {summary}</p>}
+
+      <div className="tiles">
+        {tiles.map((c) => {
+          const tired = c.muscles.filter((m) => rec.get(m)?.recovered === false);
+          const ago = lastOf(c.id);
+          return (
+            <button key={c.id} className={`tile ${c.id === suggestion.choice ? 'suggested' : ''}`} onClick={() => onPick(c.id)}>
+              <span className="tile-emoji" aria-hidden>
+                {c.emoji}
+              </span>
+              <b>{c.label}</b>
+              <small>{c.blurb}</small>
+              {tired.length > 0 ? (
+                <small className="warn">⚠ {tired.slice(0, 2).join(', ')} still recovering</small>
+              ) : ago !== undefined ? (
+                <small className="muted">last: {ago === 0 ? 'today' : ago === 1 ? 'yesterday' : `${ago} days ago`}</small>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+      <button
+        className="link"
+        onClick={() => {
+          setShowMore(!showMore);
+          if (!showMore) update((s) => ({ ...s, trainAdvanced: true }));
+        }}
+      >
+        {showMore ? 'Fewer options' : 'More options: Push / Pull / Core (for more advanced training)'}
+      </button>
+    </>
+  );
+}
+
+function PlanCard({ choice, onBack }: { choice: Choice; onBack: () => void }) {
+  const { state, exercises, date } = useStore();
+  const start = useStartSession();
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e9));
+  const [standard, setStandard] = useState(false);
+  const plan = useMemo(() => planFor(choice, state.workouts, exercises, date, seed, standard), [choice, state.workouts, exercises, date, seed, standard]);
+  const hasUsual = useMemo(() => !!usualPlan(choice, state.workouts, exercises, date), [choice, state.workouts, exercises, date]);
+  const info = choiceInfo(choice)!;
+  const tired = recovery(state.workouts, exercises, date).filter((r) => !r.recovered && info.muscles.includes(r.muscle));
+
+  if (!plan) return null;
+  return (
+    <Card
+      title={
+        <>
+          {info.emoji} {plan.title}
+        </>
+      }
+      action={
+        choice === 'surprise' && (
+          <button className="btn small" onClick={() => setSeed((s) => s + 1)}>
+            ↻ Shuffle
+          </button>
+        )
+      }
+    >
+      <button className="link" onClick={onBack}>
+        ‹ Choose something else
+      </button>
+      {tired.length > 0 && (
+        <p className="callout warn">
+          Heads up: {tired.map((t) => t.muscle).join(', ')} trained {tired[0].days === 0 ? 'today' : 'yesterday'}. You can still go, but keep it lighter.
+        </p>
+      )}
+      {plan.usual && <p className="hint">Built from the exercises you usually do on {info.label.toLowerCase()}, with progression targets.</p>}
+      <RecList items={plan.items} exercises={exercises} />
+      <button className="btn primary" onClick={() => start(plan)}>
+        Start workout
+      </button>
+      {hasUsual && (
+        <button className="link" onClick={() => setStandard(!standard)}>
+          {standard ? 'Use my usual exercises' : 'Try the standard plan instead'}
+        </button>
+      )}
+    </Card>
+  );
+}
+
+function RunCard({ onBack }: { onBack: () => void }) {
+  const { state, update, date, weightKg } = useStore();
+  const plan = useMemo(() => runPlan(state.workouts), [state.workouts]);
+  const [minutes, setMinutes] = useState<number | ''>(plan.minutes);
+  const [km, setKm] = useState<number | ''>('');
+  const [kind, setKind] = useState<RunLog['kind']>(plan.kind);
+  const [saved, setSaved] = useState<RunLog | null>(null);
+
+  if (saved) {
+    const kcal = runKcal(saved, weightKg);
+    return (
+      <Card title="🏃 Run saved!">
+        <p>
+          {saved.minutes} min{saved.distanceKm ? ` · ${saved.distanceKm} km · ${paceText(saved.minutes, saved.distanceKm)}` : ''}
+        </p>
+        <p className="callout">You burned roughly {kcal} kcal. Since you’re bulking, eat about that much extra today (e.g. a banana + a glass of milk).</p>
+        <button className="btn" onClick={onBack}>
+          Done
+        </button>
+      </Card>
+    );
+  }
+
+  return (
+    <Card title={`🏃 ${plan.title}`}>
+      <button className="link" onClick={onBack}>
+        ‹ Choose something else
+      </button>
+      <p className="hint">{plan.how}</p>
+      {plan.last && (
+        <p className="muted small">
+          Last run: {relativeDay(plan.last.date, date)} · {plan.last.minutes} min
+          {plan.last.distanceKm ? ` · ${plan.last.distanceKm} km · ${paceText(plan.last.minutes, plan.last.distanceKm)}` : ''}
+        </p>
+      )}
+      <div className="segmented">
+        {(['easy', 'intervals', 'long'] as const).map((k) => (
+          <button key={k} className={kind === k ? 'active' : ''} onClick={() => setKind(k)}>
+            {k === 'easy' ? 'Easy' : k === 'intervals' ? 'Intervals' : 'Long'}
+          </button>
+        ))}
+      </div>
+      <div className="grid-2">
+        <NumberField label="Time" value={minutes} onChange={setMinutes} step={5} suffix="min" />
+        <NumberField label="Distance (optional)" value={km} onChange={setKm} step={0.5} suffix="km" />
+      </div>
+      {minutes !== '' && km !== '' && km > 0 && <p className="muted small">Pace: {paceText(minutes, km)}</p>}
+      <button
+        className="btn primary"
+        disabled={!minutes}
+        onClick={() => {
+          const run: RunLog = { minutes: Number(minutes), distanceKm: km === '' ? undefined : Number(km), kind };
+          update((s) => ({ ...s, workouts: [...s.workouts, { id: uid(), date, type: 'run', run, exercises: [] }] }));
+          setSaved(run);
+        }}
+      >
+        Save run
+      </button>
+    </Card>
+  );
+}
+
+function RestCard({ onBack }: { onBack: () => void }) {
+  const { targets } = useStore();
+  return (
+    <Card title="😴 Rest day">
+      <p>Good call. Muscles grow while you recover, not while you train.</p>
+      <ul className="compact">
+        <li>Still hit your protein{targets ? ` (${targets.protein} g)` : ''} and calories: rest days count for bulking too.</li>
+        <li>A walk or some stretching is great.</li>
+        <li>Aim for 8 hours of sleep tonight.</li>
+      </ul>
+      <button className="link" onClick={onBack}>
+        ‹ Changed my mind
+      </button>
+    </Card>
   );
 }
 
@@ -153,16 +319,24 @@ function RecList({ items, exercises }: { items: Recommendation[]; exercises: Map
 function HistoryItem({ w, exercises, onDelete }: { w: Workout; exercises: Map<string, Exercise>; onDelete: () => void }) {
   const program = PROGRAMS.find((p) => p.id === w.programId);
   const day = program?.days.find((d) => d.id === w.dayId);
+  const info = choiceInfo(workoutType(w, exercises));
+  const title = w.note === 'Quick log' ? `Quick log (${info?.label.toLowerCase() ?? 'mixed'})` : day ? `Full body (${day.id})` : info?.label ?? w.note ?? 'Workout';
   return (
     <li className="history">
       <div className="row between">
         <b>
-          {relativeDay(w.date)} · {day?.name ?? w.note ?? 'Workout'}
+          {info?.emoji ?? '🏋️'} {relativeDay(w.date)} · {title}
         </b>
         <button className="icon-btn" aria-label="Delete workout" onClick={() => confirm('Delete this workout?') && onDelete()}>
           🗑
         </button>
       </div>
+      {w.run && (
+        <div className="muted small">
+          {w.run.kind === 'intervals' ? 'Intervals' : w.run.kind === 'long' ? 'Long run' : 'Easy run'}: {w.run.minutes} min
+          {w.run.distanceKm ? ` · ${w.run.distanceKm} km · ${paceText(w.run.minutes, w.run.distanceKm)}` : ''}
+        </div>
+      )}
       {w.exercises.map((e, i) => {
         const ex = exercises.get(e.exerciseId);
         const values = e.sets.map((s) => `${s.value}${ex?.kind === 'time' ? 's' : ''}${s.weightKg ? `@${s.weightKg}kg` : ''}`);
@@ -282,9 +456,9 @@ function SessionView({ session }: { session: ActiveSession }) {
     const workout: Workout = {
       id: uid(),
       date: session.date,
+      type: session.type,
       programId: session.programId,
       dayId: session.dayId,
-      note: session.programId ? undefined : session.title,
       exercises: session.items
         .map((it) => ({
           exerciseId: it.exerciseId,

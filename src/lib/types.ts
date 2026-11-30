@@ -124,12 +124,23 @@ export interface ExerciseLog {
   target?: number;
 }
 
+/** What kind of session it was. Older workouts may not have it (it's inferred from the exercises). */
+export type WorkoutType = 'full' | 'upper' | 'legs' | 'push' | 'pull' | 'core' | 'run' | 'mixed';
+
+export interface RunLog {
+  minutes: number;
+  distanceKm?: number;
+  kind?: 'easy' | 'intervals' | 'long';
+}
+
 export interface Workout {
   id: string;
   date: ISODate;
+  type?: WorkoutType;
   programId?: string;
   dayId?: string;
   exercises: ExerciseLog[];
+  run?: RunLog;
   note?: string;
 }
 
@@ -201,6 +212,7 @@ export interface ActiveSetDraft {
 /** A workout in progress (persisted so a reload doesn't lose it). */
 export interface ActiveSession {
   title: string;
+  type?: WorkoutType;
   date: ISODate;
   programId?: string;
   dayId?: string;
@@ -223,4 +235,6 @@ export interface AppState {
   habits: Record<ISODate, DayHabits>;
   restSeconds: number;
   activeSession?: ActiveSession;
+  /** Show push / pull / core options on the Train page. */
+  trainAdvanced?: boolean;
 }

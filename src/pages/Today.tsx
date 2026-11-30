@@ -4,13 +4,18 @@ import { formatDate } from '../lib/dates';
 import { sumEntries } from '../lib/nutrition';
 import { useStore } from '../lib/store';
 import { entriesByDate, streak } from '../lib/summary';
-import { recommendDay, unitFor } from '../lib/workouts';
+import { choiceInfo, suggestToday, trainingHabits } from '../lib/suggest';
 import type { Tab } from '../App';
 
 export function TodayPage({ go }: { go: (t: Tab) => void }) {
-  const { state, update, foods, targets, exercises, program, date } = useStore();
+  const { state, update, foods, targets, exercises, date } = useStore();
   const totals = sumEntries(state.entries.filter((e) => e.date === date), foods);
-  const plan = useMemo(() => recommendDay(program, state.workouts, exercises, date), [program, state.workouts, exercises, date]);
+  const suggestion = useMemo(() => {
+    const advanced = !!state.trainAdvanced || trainingHabits(state.workouts, exercises, date).usesSplit;
+    return suggestToday(state.workouts, exercises, date, advanced);
+  }, [state.workouts, state.trainAdvanced, exercises, date]);
+  const sug = choiceInfo(suggestion.choice)!;
+  const trainedToday = state.workouts.some((w) => w.date === date);
   const habits = state.habits[date] ?? { waterMl: 0 };
   const weighedToday = state.weights.some((w) => w.date === date);
   const [kg, setKg] = useState<number | ''>('');
@@ -37,23 +42,24 @@ export function TodayPage({ go }: { go: (t: Tab) => void }) {
         )}
       </Card>
 
-      <Card title={plan.doneToday ? 'Workout done ✓' : `Today’s workout: ${plan.day.name}`} action={<button className="btn small" onClick={() => go('train')}>Open</button>}>
-        {plan.advice && <p className={`callout ${plan.doneToday ? 'ok' : ''}`}>{plan.advice}</p>}
-        {!plan.doneToday && (
-          <ul className="compact">
-            {plan.items.map((r, i) => {
-              const ex = exercises.get(r.exerciseId);
-              return (
-                <li key={i}>
-                  {ex?.name} <span className="muted num">{r.sets}×{r.target}{unitFor(ex)}</span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {state.activeSession && (
+      <Card title={trainedToday ? 'Workout done ✓' : 'Training'} action={<button className="btn small" onClick={() => go('train')}>Open</button>}>
+        {state.activeSession ? (
           <button className="btn primary" onClick={() => go('train')}>
             Resume workout in progress
+          </button>
+        ) : (
+          <button className="suggest" onClick={() => go('train')}>
+            <span className="suggest-emoji" aria-hidden>
+              {sug.emoji}
+            </span>
+            <span className="grow">
+              <small>{suggestion.choice === 'rest' ? 'Today' : 'Suggested today'}</small>
+              <b>{sug.label}</b>
+              <span className="suggest-why">{suggestion.reason}</span>
+            </span>
+            <span className="suggest-go" aria-hidden>
+              ›
+            </span>
           </button>
         )}
       </Card>

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { RestTimer } from '../components/RestTimer';
-import { Card, Empty, NumberField } from '../components/ui';
+import { normalize } from '../components/AddFoodSheet';
+import { Card, Empty, NumberField, Sheet } from '../components/ui';
 import { PROGRAMS } from '../data/programs';
 import { daysBetween, relativeDay } from '../lib/dates';
 import { uid } from '../lib/id';
@@ -21,8 +22,18 @@ import {
   type Choice,
   type SessionPlan,
 } from '../lib/suggest';
-import { MUSCLE_GROUPS, type ActiveSession, type Exercise, type MuscleGroup, type RunLog, type Workout } from '../lib/types';
-import { newRecords, recovery, sortWorkouts, stepFor, unitFor, type Recommendation } from '../lib/workouts';
+import { MUSCLE_GROUPS, type ActiveSession, type Exercise, type MuscleGroup, type RunLog, type SessionItem, type Workout } from '../lib/types';
+import { lastLog, logWeight, newRecords, recommendPicked, recovery, sortWorkouts, stepFor, unitFor, WEIGHT_STEP, type Recommendation } from '../lib/workouts';
+
+function sessionItem(r: Pick<Recommendation, 'exerciseId' | 'target' | 'sets' | 'weightKg'> & { note?: string }): SessionItem {
+  return {
+    exerciseId: r.exerciseId,
+    target: r.target,
+    note: r.note,
+    weightKg: r.weightKg,
+    sets: Array.from({ length: r.sets }, () => ({ value: r.target, weightKg: r.weightKg, done: false })),
+  };
+}
 
 export function TrainPage() {
   const { state } = useStore();
@@ -41,12 +52,7 @@ function useStartSession() {
         programId: plan.programId,
         dayId: plan.dayId,
         startedAt: Date.now(),
-        items: plan.items.map((r) => ({
-          exerciseId: r.exerciseId,
-          target: r.target,
-          note: r.note,
-          sets: Array.from({ length: r.sets }, () => ({ value: r.target, done: false })),
-        })),
+        items: plan.items.map((r) => sessionItem(r)),
       },
     }));
 }
@@ -437,17 +443,50 @@ function QuickLog() {
   );
 }
 
+type PickerMode = { kind: 'add' } | { kind: 'swap'; index: number };
+
 function SessionView({ session }: { session: ActiveSession }) {
   const { state, update, exercises } = useStore();
   const [restSignal, setRestSignal] = useState(0);
   const [prs, setPrs] = useState<string[] | null>(null);
+  const [picker, setPicker] = useState<PickerMode | null>(null);
 
   const setSession = (fn: (s: ActiveSession) => ActiveSession) => update((s) => (s.activeSession ? { ...s, activeSession: fn(s.activeSession) } : s));
-  const editSet = (i: number, j: number, patch: Partial<ActiveSession['items'][0]['sets'][0]>) =>
-    setSession((s) => ({
-      ...s,
-      items: s.items.map((it, a) => (a !== i ? it : { ...it, sets: it.sets.map((st, b) => (b !== j ? st : { ...st, ...patch })) })),
-    }));
+  const editItem = (i: number, fn: (it: SessionItem) => SessionItem) => setSession((s) => ({ ...s, items: s.items.map((it, a) => (a === i ? fn(it) : it)) }));
+  const editSet = (i: number, j: number, patch: Partial<SessionItem['sets'][0]>) =>
+    editItem(i, (it) => ({ ...it, sets: it.sets.map((st, b) => (b !== j ? st : { ...st, ...patch })) }));
+  /** Sets the extra load for the sets still to do (0 keeps the field open at bodyweight). */
+  const setWeight = (i: number, kg: number) =>
+    editItem(i, (it) => {
+      const w = Math.max(0, Math.round(kg * 10) / 10);
+      return { ...it, weightKg: w, sets: it.sets.map((st) => (st.done ? st : { ...st, weightKg: w || undefined })) };
+    });
+  const removeItem = (i: number) => {
+    const it = session.items[i];
+    const name = exercises.get(it.exerciseId)?.name ?? 'this exercise';
+    if (it.sets.some((s) => s.done) && !confirm(`Remove ${name} and its done sets?`)) return;
+    setSession((s) => ({ ...s, items: s.items.filter((_, a) => a !== i) }));
+  };
+  const moveItem = (i: number, d: -1 | 1) =>
+    setSession((s) => {
+      const items = [...s.items];
+      [items[i], items[i + d]] = [items[i + d], items[i]];
+      return { ...s, items };
+    });
+
+  const pick = (exerciseId: string) => {
+    if (!picker) return;
+    const r = recommendPicked(exerciseId, state.workouts, exercises);
+    if (picker.kind === 'add') {
+      setSession((s) => ({ ...s, items: [...s.items, sessionItem(r)] }));
+      setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50);
+    } else {
+      const old = session.items[picker.index];
+      if (old?.sets.some((s) => s.done) && !confirm('Swap it? The sets you already ticked for this exercise will be dropped.')) return;
+      editItem(picker.index, () => sessionItem({ ...r, sets: Math.max(old?.sets.length ?? r.sets, 1) }));
+    }
+    setPicker(null);
+  };
 
   const doneSets = session.items.reduce((n, it) => n + it.sets.filter((s) => s.done).length, 0);
   const totalSets = session.items.reduce((n, it) => n + it.sets.length, 0);
@@ -499,22 +538,58 @@ function SessionView({ session }: { session: ActiveSession }) {
         <RestTimer seconds={state.restSeconds} onChangeSeconds={(s) => update((x) => ({ ...x, restSeconds: s }))} startSignal={restSignal} />
       </div>
 
+      {session.items.length === 0 && <Empty>No exercises yet. Add one below.</Empty>}
+
       {session.items.map((it, i) => {
         const ex = exercises.get(it.exerciseId);
         const step = stepFor(ex);
+        const unit = ex?.kind === 'time' ? 'sec' : 'reps';
         return (
           <Card
-            key={i}
+            key={`${i}-${it.exerciseId}`}
             title={ex?.name ?? it.exerciseId}
             action={
               <span className="muted small num">
                 target {it.target}
                 {unitFor(ex)}
                 {ex?.perSide ? ' /side' : ''}
+                {it.weightKg ? ` @ ${it.weightKg} kg` : ''}
               </span>
             }
           >
-            {ex?.tip && <p className="hint">{ex.tip}</p>}
+            {it.note && <p className="hint">{it.note}</p>}
+            {!it.note && ex?.tip && <p className="hint">{ex.tip}</p>}
+
+            {it.weightKg !== undefined && (
+              <div className="weight-row">
+                <span className="small">🏋️ Extra weight</span>
+                <div className="stepper">
+                  <button onClick={() => setWeight(i, Math.max(0, it.weightKg! - WEIGHT_STEP))} aria-label="Less weight">
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step={WEIGHT_STEP}
+                    value={it.weightKg || ''}
+                    placeholder="0"
+                    onChange={(e) => {
+                      const kg = Number(e.target.value.replace(',', '.')) || 0;
+                      editItem(i, (x) => ({ ...x, weightKg: kg, sets: x.sets.map((st) => (st.done ? st : { ...st, weightKg: kg || undefined })) }));
+                    }}
+                    aria-label="Extra weight in kg"
+                  />
+                  <button onClick={() => setWeight(i, (it.weightKg ?? 0) + WEIGHT_STEP)} aria-label="More weight">
+                    +
+                  </button>
+                </div>
+                <span className="muted small">kg</span>
+                <button className="link muted small" onClick={() => editItem(i, (x) => ({ ...x, weightKg: undefined, sets: x.sets.map((st) => (st.done ? st : { ...st, weightKg: undefined })) }))} aria-label="Back to bodyweight">
+                  ✕
+                </button>
+              </div>
+            )}
+
             <div className="sets">
               {it.sets.map((st, j) => (
                 <div key={j} className={`set-row ${st.done ? 'done' : ''}`}>
@@ -534,12 +609,15 @@ function SessionView({ session }: { session: ActiveSession }) {
                       +
                     </button>
                   </div>
-                  <span className="muted small">{ex?.kind === 'time' ? 'sec' : 'reps'}</span>
+                  <span className="muted small set-unit">
+                    {unit}
+                    {st.weightKg ? <b className="kg">{st.weightKg} kg</b> : null}
+                  </span>
                   <button
                     className={`check ${st.done ? 'on' : ''}`}
                     aria-label={st.done ? 'Mark set not done' : 'Mark set done'}
                     onClick={() => {
-                      editSet(i, j, { done: !st.done });
+                      editSet(i, j, st.done ? { done: false } : { done: true, weightKg: it.weightKg || undefined });
                       if (!st.done) setRestSignal((n) => n + 1);
                     }}
                   >
@@ -548,27 +626,55 @@ function SessionView({ session }: { session: ActiveSession }) {
                 </div>
               ))}
             </div>
-            <div className="row gap-s">
+            <div className="row gap-s wrap item-actions">
               <button
                 className="link"
-                onClick={() =>
-                  setSession((s) => ({
-                    ...s,
-                    items: s.items.map((x, a) => (a === i ? { ...x, sets: [...x.sets, { value: x.sets[x.sets.length - 1]?.value ?? x.target, done: false }] } : x)),
-                  }))
-                }
+                onClick={() => editItem(i, (x) => ({ ...x, sets: [...x.sets, { value: x.sets[x.sets.length - 1]?.value ?? x.target, weightKg: x.weightKg || undefined, done: false }] }))}
               >
-                + Add set
+                + Set
               </button>
               {it.sets.length > 1 && (
-                <button className="link muted" onClick={() => setSession((s) => ({ ...s, items: s.items.map((x, a) => (a === i ? { ...x, sets: x.sets.slice(0, -1) } : x)) }))}>
-                  − Remove set
+                <button className="link muted" onClick={() => editItem(i, (x) => ({ ...x, sets: x.sets.slice(0, -1) }))}>
+                  − Set
                 </button>
               )}
+              {it.weightKg === undefined && (
+                <button
+                  className="link"
+                  onClick={() => {
+                    // Start from the load you used last time for this exercise.
+                    const kg = logWeight(lastLog(state.workouts, it.exerciseId)?.log);
+                    editItem(i, (x) => ({ ...x, weightKg: kg ?? 0, sets: x.sets.map((st) => (st.done ? st : { ...st, weightKg: kg })) }));
+                  }}
+                >
+                  + Weight
+                </button>
+              )}
+              <span className="grow" />
+              {i > 0 && (
+                <button className="link muted" onClick={() => moveItem(i, -1)} aria-label="Move up">
+                  ↑
+                </button>
+              )}
+              {i < session.items.length - 1 && (
+                <button className="link muted" onClick={() => moveItem(i, 1)} aria-label="Move down">
+                  ↓
+                </button>
+              )}
+              <button className="link muted" onClick={() => setPicker({ kind: 'swap', index: i })}>
+                ⇄ Swap
+              </button>
+              <button className="link danger-text" onClick={() => removeItem(i)}>
+                Remove
+              </button>
             </div>
           </Card>
         );
       })}
+
+      <button className="btn add-ex" onClick={() => setPicker({ kind: 'add' })}>
+        ＋ Add exercise
+      </button>
 
       <div className="row gap-s">
         <button className="btn danger" onClick={() => confirm('Discard this workout?') && update((s) => ({ ...s, activeSession: undefined }))}>
@@ -579,6 +685,122 @@ function SessionView({ session }: { session: ActiveSession }) {
         </button>
       </div>
       <p className="hint center">Tick ✓ after each set: it saves the set and starts the rest timer.</p>
+
+      {picker && (
+        <ExercisePicker
+          title={picker.kind === 'add' ? 'Add exercise' : `Swap ${exercises.get(session.items[picker.index]?.exerciseId)?.name ?? ''}`}
+          exclude={new Set(session.items.map((x) => x.exerciseId))}
+          prefer={picker.kind === 'swap' ? exercises.get(session.items[picker.index]?.exerciseId)?.muscles : undefined}
+          onPick={pick}
+          onClose={() => setPicker(null)}
+        />
+      )}
     </div>
+  );
+}
+
+function ExercisePicker({
+  title,
+  exclude,
+  prefer,
+  onPick,
+  onClose,
+}: {
+  title: string;
+  exclude: Set<string>;
+  prefer?: MuscleGroup[];
+  onPick: (exerciseId: string) => void;
+  onClose: () => void;
+}) {
+  const { state, update, exercises, date } = useStore();
+  const [q, setQ] = useState('');
+  const [muscle, setMuscle] = useState<MuscleGroup>(prefer?.[0] ?? 'chest');
+  const [kind, setKind] = useState<Exercise['kind']>('reps');
+
+  const used = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const w of state.workouts) for (const e of w.exercises) m.set(e.exerciseId, (m.get(e.exerciseId) ?? 0) + 1);
+    return m;
+  }, [state.workouts]);
+
+  const query = normalize(q.trim());
+  const matches = [...exercises.values()].filter(
+    (e) => !query || [e.name, ...(e.aliases ?? []), ...e.muscles].some((t) => normalize(t).includes(query)),
+  );
+  const already = matches.filter((e) => exclude.has(e.id));
+  const list = matches
+    .filter((e) => !exclude.has(e.id))
+    .map((e) => ({ e, score: (used.get(e.id) ?? 0) * 10 + (prefer && e.muscles.some((m) => prefer.includes(m)) ? 100 : 0) }))
+    .sort((a, b) => b.score - a.score || a.e.name.localeCompare(b.e.name));
+
+  const exact = matches.length > 0;
+
+  const create = () => {
+    const name = q.trim().replace(/\b\w/g, (c) => c.toUpperCase());
+    const ex: Exercise = { id: `custom-${uid()}`, name, muscles: [muscle], kind, equipment: 'none', custom: true };
+    update((s) => ({ ...s, customExercises: [...s.customExercises, ex] }));
+    // The store map refreshes on the next render; wait a tick so the session can see the new exercise.
+    setTimeout(() => onPick(ex.id), 0);
+  };
+
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <input autoFocus type="search" placeholder="Search: squat, chest, plank…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search exercises" />
+      <ul className="list pick-list">
+        {list.slice(0, 60).map(({ e }) => {
+          const last = lastLog(state.workouts, e.id);
+          const kg = logWeight(last?.log);
+          return (
+            <li key={e.id}>
+              <button className="list-btn" onClick={() => onPick(e.id)}>
+                <span>
+                  {e.name}
+                  <small>
+                    {e.muscles.join(', ')}
+                    {e.equipment !== 'none' ? ` · needs ${e.equipment === 'bar' ? 'pull-up bar' : e.equipment}` : ''}
+                  </small>
+                </span>
+                <span className="muted small">
+                  {last ? (
+                    <>
+                      {last.log.sets.length}×{Math.max(...last.log.sets.map((s) => s.value))}
+                      {e.kind === 'time' ? 's' : ''}
+                      {kg ? ` @ ${kg} kg` : ''}
+                      <br />
+                      {relativeDay(last.date, date)}
+                    </>
+                  ) : (
+                    '+'
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {list.length === 0 && !q.trim() && <Empty>Nothing left to add.</Empty>}
+      {query && already.length > 0 && (
+        <p className="hint">Already in this workout: {already.map((e) => e.name).join(', ')}</p>
+      )}
+      {q.trim().length >= 2 && !exact && (
+        <div className="callout">
+          <p>Not found. Create “{q.trim()}”:</p>
+          <div className="row gap-s wrap">
+            <select value={muscle} onChange={(e) => setMuscle(e.target.value as MuscleGroup)} aria-label="Main muscle">
+              {MUSCLE_GROUPS.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+            <select value={kind} onChange={(e) => setKind(e.target.value as Exercise['kind'])} aria-label="Counted in">
+              <option value="reps">reps</option>
+              <option value="time">seconds</option>
+            </select>
+            <button className="btn small primary" onClick={create}>
+              Create & add
+            </button>
+          </div>
+        </div>
+      )}
+    </Sheet>
   );
 }

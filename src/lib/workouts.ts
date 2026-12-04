@@ -47,7 +47,17 @@ export interface Recommendation {
   note: string;
   /** What you did last time, for display. */
   last?: number[];
+  /** Extra load to use (carried over from last time, or +2.5 kg at the top of the range). */
+  weightKg?: number;
 }
+
+/** Heaviest added load in a log, if any. */
+export function logWeight(log: ExerciseLog | undefined): number | undefined {
+  const kg = Math.max(0, ...(log?.sets ?? []).map((s) => s.weightKg ?? 0));
+  return kg > 0 ? kg : undefined;
+}
+
+export const WEIGHT_STEP = 2.5;
 
 export function stepFor(ex: Exercise | undefined): number {
   return ex?.kind === 'time' ? 5 : 1;
@@ -69,7 +79,7 @@ export function recommendExercise(plan: PlannedExercise, workouts: Workout[], ma
   const step = stepFor(ex);
   const unit = unitFor(ex);
   const prev = lastLog(workouts, exerciseId);
-  const base = { exerciseId, sets: plan.sets, min: plan.min, max: plan.max };
+  const base: Omit<Recommendation, 'target' | 'note'> = { exerciseId, sets: plan.sets, min: plan.min, max: plan.max };
 
   if (!prev) {
     return {
@@ -79,13 +89,22 @@ export function recommendExercise(plan: PlannedExercise, workouts: Workout[], ma
     };
   }
 
-  const values = prev.log.sets.map((s) => s.value);
+  const weightKg = logWeight(prev.log);
+  const sets = weightKg ? prev.log.sets.filter((s) => (s.weightKg ?? 0) === weightKg) : prev.log.sets;
+  const values = sets.map((s) => s.value);
   const lastTarget = prev.log.target ?? Math.min(...values);
+  base.weightKg = weightKg;
+  const kg = weightKg ? ` @ ${weightKg} kg` : '';
   const allHit = values.length >= plan.sets && values.slice(0, plan.sets).every((v) => v >= lastTarget);
 
   if (!allHit) {
     const target = Math.max(plan.min, Math.min(lastTarget, plan.max));
-    return { ...base, target, last: values, note: `Repeat ${target}${unit} — beat last time's sets.` };
+    return { ...base, target, last: values, note: `Repeat ${target}${unit}${kg} — beat last time's sets.` };
+  }
+
+  if (lastTarget >= plan.max && weightKg) {
+    const next = weightKg + WEIGHT_STEP;
+    return { ...base, weightKg: next, target: plan.min, last: values, note: `Top of the range at ${weightKg} kg → go to ${next} kg and back to ${plan.min}${unit}.` };
   }
 
   if (lastTarget >= plan.max) {
@@ -95,6 +114,7 @@ export function recommendExercise(plan: PlannedExercise, workouts: Workout[], ma
         ...base,
         exerciseId: harder.id,
         target: plan.min,
+        weightKg: undefined,
         last: values,
         note: `You've mastered ${ex!.name}! Level up to ${harder.name}.`,
       };
@@ -103,7 +123,17 @@ export function recommendExercise(plan: PlannedExercise, workouts: Workout[], ma
   }
 
   const target = Math.min(Math.max(lastTarget + step, plan.min), plan.max);
-  return { ...base, target, last: values, note: `Hit every set last time → +${step}${ex?.kind === 'time' ? 's' : step === 1 ? ' rep' : ' reps'}.` };
+  return { ...base, target, last: values, note: `Hit every set last time → +${step}${ex?.kind === 'time' ? 's' : step === 1 ? ' rep' : ' reps'}${kg}.` };
+}
+
+/** Recommendation for an exercise you picked yourself: no swapping to a harder variation. */
+export function recommendPicked(exerciseId: string, workouts: Workout[], map: ExerciseMap, sets = 3): Recommendation {
+  const ex = map.get(exerciseId);
+  const own = new Map(map);
+  if (ex) own.set(exerciseId, { ...ex, harder: undefined });
+  const [min, max] = ex?.kind === 'time' ? [20, 60] : [8, 15];
+  const prev = lastLog(workouts, exerciseId);
+  return recommendExercise({ exerciseId, sets: Math.min(5, Math.max(sets, prev?.log.sets.length ?? 0)), min, max }, workouts, own);
 }
 
 // ---------- Programs ----------

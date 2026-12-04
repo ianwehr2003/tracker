@@ -7,7 +7,7 @@ import { bmr, dailyTargets, macrosFor, weightTrend } from './nutrition';
 import { parseQuickLog } from './parse';
 import { streak } from './summary';
 import type { Profile, Workout } from './types';
-import { buildExerciseMap, generateSession, newRecords, nextProgramDay, personalRecords, recommendExercise } from './workouts';
+import { buildExerciseMap, generateSession, newRecords, nextProgramDay, personalRecords, recommendExercise, recommendPicked } from './workouts';
 
 const map = buildExerciseMap([]);
 const profile: Profile = { sex: 'male', age: 22, heightCm: 180, activity: 'moderate', surplusKcal: 300, proteinPerKg: 1.8, waterGoalMl: 2500, sleepGoalH: 8 };
@@ -110,6 +110,21 @@ describe('recommendations', () => {
     const r = recommendExercise(plan, hist, map);
     expect(r.exerciseId).toBe('decline-pushup');
     expect(r.target).toBe(7);
+  });
+
+  it('carries the load over and adds 2.5 kg at the top of the range', () => {
+    const ws = (date: string, reps: number[], kg: number, target?: number): Workout => ({ id: date, date, exercises: [{ exerciseId: 'bulgarian-split-squat', target, sets: reps.map((value) => ({ value, weightKg: kg })) }] });
+    const p = { exerciseId: 'bulgarian-split-squat', sets: 3, min: 8, max: 12 };
+    const mid = recommendExercise(p, [ws('2026-01-01', [10, 10, 10], 20, 10)], map);
+    expect(mid).toMatchObject({ exerciseId: 'bulgarian-split-squat', target: 11, weightKg: 20 });
+    const top = recommendExercise(p, [ws('2026-01-01', [12, 12, 12], 20, 12)], map);
+    expect(top).toMatchObject({ exerciseId: 'bulgarian-split-squat', target: 8, weightKg: 22.5 });
+  });
+
+  it('keeps an exercise you picked yourself instead of levelling it up', () => {
+    const r = recommendPicked('pushup', [w('2026-01-01', 'pushup', [15, 15, 15], 15)], map);
+    expect(r.exerciseId).toBe('pushup');
+    expect(r.target).toBeGreaterThanOrEqual(15);
   });
 
   it('rotates program days', () => {

@@ -1066,3 +1066,37 @@ details summary {
   font-size: 1.6rem;
   line-height: 1.2;
 }
+
+/* Workout session: weights & exercise editing */
+.weight-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 6px 8px;
+}
+.weight-row > span:first-child {
+  flex: 1;
+}
+.set-unit {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.set-unit .kg {
+  color: var(--text);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.item-actions {
+  margin-top: 6px;
+  font-size: 0.9rem;
+}
+.danger-text {
+  color: var(--danger, #d33);
+}
+.btn.add-ex {
+  border-style: dashed;
+}
+.pick-list {
+  margin-top: 10px;
+}

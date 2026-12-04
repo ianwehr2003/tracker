@@ -217,7 +217,16 @@ export interface ActiveSession {
   programId?: string;
   dayId?: string;
   startedAt: number;
-  items: { exerciseId: string; target: number; note?: string; sets: ActiveSetDraft[] }[];
+  items: SessionItem[];
+}
+
+export interface SessionItem {
+  exerciseId: string;
+  target: number;
+  note?: string;
+  /** Extra load (kg) for the sets still to do; undefined = bodyweight. */
+  weightKg?: number;
+  sets: ActiveSetDraft[];
 }
 
 export interface AppState {
